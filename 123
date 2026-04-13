@@ -1,0 +1,70 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const bodyParser = require('body-parser');
+const request = require('request');
+
+const app = express();
+app.use(cors());
+app.use(bodyParser.json());
+app.use(bodyParser.urlencoded({ extended: true }));
+
+mongoose.connect(process.env.MONGODB_URI, { useNewUrlParser: true, useUnifiedTopology: true });
+
+const BotSchema = new mongoose.Schema({
+  name: String,
+  pageId: String,
+  accessToken: String,
+  verifyToken: String,
+  messagesCount: { type: Number, default: 0 }
+});
+const Bot = mongoose.model('Bot', BotSchema);
+
+app.get('/api/bots', async (req, res) => {
+  const bots = await Bot.find();
+  res.json(bots);
+});
+
+app.post('/api/bots', async (req, res) => {
+  const bot = new Bot(req.body);
+  await bot.save();
+  res.json(bot);
+});
+
+app.get('/webhook/:botId/:verifyToken', (req, res) => {
+  if (req.query['hub.verify_token'] === req.params.verifyToken) {
+    res.send(req.query['hub.challenge']);
+  } else {
+    res.sendStatus(403);
+  }
+});
+
+app.post('/webhook/:botId/:verifyToken', async (req, res) => {
+  const bot = await Bot.findById(req.params.botId);
+  if (!bot) return res.sendStatus(404);
+
+  const events = req.body.entry?.[0]?.messaging || [];
+  for (let event of events) {
+    const userId = event.sender.id;
+    const text = event.message?.text;
+    if (text) {
+      // Auto reply
+      const reply = text.toLowerCase().includes('hi') ? 'Hello! 👋 How can I help?' : 'Thanks for messaging! 🚀';
+      request({
+        uri: 'https://graph.facebook.com/v18.0/me/messages',
+        qs: { access_token: bot.accessToken },
+        method: 'POST',
+        json: {
+          recipient: { id: userId },
+          message: { text: reply }
+        }
+      });
+      bot.messagesCount++;
+      await bot.save();
+    }
+  }
+  res.sendStatus(200);
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`🚀 FB-AutoBot Backend on port ${PORT}`));
